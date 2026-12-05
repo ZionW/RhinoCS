@@ -521,8 +521,8 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
         label(LOADOUT[game.weapon][0],w-125,h-51,CAD_LINE,15)
         if w >= 440:
             box_width = min(276,w-220)
-            panel((w-box_width)//2,h-38,box_width,25,CAD_PANEL)
-            label(game.message(),(w-box_width)//2+10,h-33,CAD_LINE,13)
+            panel((w-box_width)//2,48,box_width,25,CAD_PANEL)
+            label(game.message(),(w-box_width)//2+10,53,CAD_LINE,13)
         panel(20,h-48,124,12,CAD_PANEL)
         if game.hp:
             panel(21,h-47,max(1,int(122*game.hp/100)),10,TEAM[0] if game.hp>30 else TEAM[1])
