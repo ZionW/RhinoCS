@@ -44,5 +44,3 @@
 | 天星武鬥 | `A`／`D` 移動、`Z` 出拳、`X` 踢擊、`Space` 跳躍、`C` 蓄力、`V` 防禦、`E` 氣彈 |
 | 疾風方程式 | `W` 加速、`S` 煞車、`A`／`D` 轉向、`E` 推進、`Q` 切換駕駛模式、`Tab` 切換視角 |
 | 靈界決戰 | 按住 `C` 蓄力、`Z` 發動靈矢、`X` 展開結界、蓄滿後按 `V` 發動大絕招 |
-
-[Rhino_Exhibit_Arena_Vector.py](Rhino_Exhibit_Arena_Vector.py) 是儲存庫最早的單一模式原型。
