@@ -302,7 +302,7 @@ class Exhibit:
 
     def update(self):
         angle = math.radians(self.heading)
-        eye = Point3d(self.x*self.scale,self.y*self.scale,1.63*self.scale)
+        eye = Point3d(self.x*self.scale,self.y*self.scale,(1.63+getattr(self,"elevation",0))*self.scale)
         direction = Vector3d(math.sin(angle),math.cos(angle),math.tan(math.radians(getattr(self,"pitch",0))))
         self.viewport.SetCameraLocations(eye+direction*(2*self.scale),eye)
         self.viewport.CameraUp = Vector3d.ZAxis
@@ -331,8 +331,9 @@ class Exhibit:
 
 ARENA = [(-.2,0,0,24),(18,0,18.2,24),(0,-.2,18,0),(0,24,18,24.2),
          (6.0,11.7,12,13.1),(3,16,6,19),(12,17,15,21),(8,19,10,22),
-         (3,5,4,6),(13,6,14,7),(6,8,7,9),(10,4,11,5),(14,10,15,11)]
-HEIGHTS = (3.2,3.2,3.2,3.2,2.8,4.8,5.5,4.2,2.9,3.4,3.2,3.1,3.5)
+         (3,5,4,6),(13,6,14,7),(6,8,7,9),(10,4,11,5),(14,10,15,11),
+         (8.3,4.9,9.7,5.65),(6.35,15.15,7.4,15.8)]
+HEIGHTS = (3.2,3.2,3.2,3.2,2.8,4.8,5.5,4.2,2.9,3.4,3.2,3.1,3.5,.55,.55)
 BODY_ZONES = (("頭部",1.43,1.79,.145,.135,60),
               ("軀幹",.76,1.43,.24,.15,34),
               ("手臂",.94,1.34,.32,.15,24),
@@ -745,7 +746,7 @@ class Arena(Exhibit):
             args.Handled = True
             if not self.space_down:
                 self.space_down = True
-                self.tag()
+                self.jump()
         elif key in self.motion_keys:
             self.held.add(key)
             args.Handled = True
@@ -770,16 +771,46 @@ class Arena(Exhibit):
         self.space_down = False
         self.held.clear()
 
+    def jump(self):
+        if self.grounded and not self.waiting and not self.result and time.monotonic() >= self.ready_at:
+            self.vertical_speed = 5.15
+            self.grounded = False
+
+    def floor_at(self):
+        return max((height for box,height in zip(ARENA,HEIGHTS)
+                    if height <= self.elevation + 1e-6 and contains(box,self.x,self.y,.18)),default=0.0)
+
+    def update_jump(self,dt):
+        floor = self.floor_at()
+        if self.grounded and self.elevation > floor:
+            self.grounded = False
+        if self.grounded:
+            return False
+        next_z = self.elevation + self.vertical_speed*dt - 6.0*dt*dt
+        self.vertical_speed -= 12.0*dt
+        if self.vertical_speed <= 0 and next_z <= floor:
+            self.elevation = floor
+            self.vertical_speed = 0.0
+            self.grounded = True
+        else:
+            self.elevation = next_z
+        return True
+
+    def player_blocked(self,x,y):
+        return any(self.elevation+1e-6 < height and contains(box,x,y,.18)
+                   for box,height in zip(ARENA,HEIGHTS))
+
     def travel(self,dt):
         keys = self.held
         f = int(ef.Keys.W in keys)-int(ef.Keys.S in keys)
         s = int(ef.Keys.D in keys)-int(ef.Keys.A in keys)
         t = int(ef.Keys.Right in keys)-int(bool(keys & {ef.Keys.Left,ef.Keys.Q}))
         self.heading += t*110*dt
+        jumping = self.update_jump(dt)
         if f or s:
             distance = 2.8*dt/math.hypot(f,s)
             self.move(f*distance,s*distance)
-        elif t:
+        elif t or jumping:
             self.update()
 
     def __init__(self,doc,view):
@@ -792,7 +823,7 @@ class Arena(Exhibit):
         self.form.Title = "Rhino 展室對抗"
         self.score = [0,0]
         self.controls[ef.Keys.Enter] = self.begin
-        self.controls[ef.Keys.Space] = self.tag
+        self.controls[ef.Keys.Space] = self.jump
         self.controls[ef.Keys.E] = self.reload
         self.controls[ef.Keys.D1] = lambda:self.switch_weapon(0)
         self.controls[ef.Keys.D2] = lambda:self.switch_weapon(1)
@@ -811,7 +842,7 @@ class Arena(Exhibit):
         layout.AddRow(self.button("A 左移",lambda:self.move(0,-.32)),
                       self.button("S 後退",lambda:self.move(-.32,0)),
                       self.button("D 右移",lambda:self.move(0,.32)))
-        layout.AddRow(self.button("Space 發射",self.tag),self.button("E 補充",self.reload),
+        layout.AddRow(self.button("Space 跳躍",self.jump),self.button("E 補充",self.reload),
                       self.button("R 新回合",self.restart))
         layout.AddRow(self.button("Enter 開始",self.begin),self.button("M 地圖",self.toggle_map),
                       self.button("Esc 離開",self.form.Close))
@@ -829,7 +860,7 @@ class Arena(Exhibit):
         self.crate_lines = []
         self.canopies = [surface((x-1,y-1,x1+1,y1+1),height-1,height+.45,
                                   (40,94,62),self.scale,.7)
-                         for (x,y,x1,y1),height in zip(ARENA[8:],HEIGHTS[8:])]
+                         for (x,y,x1,y1),height in zip(ARENA[8:13],HEIGHTS[8:13])]
         self.models = [actor_parts(self.scale,team) for team in range(2)]
         self.extents = BoundingBox(Point3d(-.2*self.scale,-.2*self.scale,-.15*self.scale),
                                   Point3d(18.2*self.scale,24.2*self.scale,5.5*self.scale))
@@ -856,6 +887,8 @@ class Arena(Exhibit):
         self.waiting = False
         self.x,self.y,self.heading = 9.0,1.35,0
         self.pitch = 0
+        self.elevation = self.vertical_speed = 0.0
+        self.grounded = True
         self.scoped = False
         self.viewport.Camera35mmLensLength = 27
         self.player_hit_at = -1e6
@@ -898,7 +931,7 @@ class Arena(Exhibit):
             return "補充中"
         if self.ammo == 0:
             return "E 補充彈量"
-        return "左鍵 / Space 發射   E 補充"
+        return "左鍵發射  /  Space 跳躍"
 
     def move(self,forward,sideways):
         if self.waiting or time.monotonic() < self.ready_at or self.result:
@@ -907,9 +940,9 @@ class Arena(Exhibit):
         dx = math.sin(angle)*forward + math.cos(angle)*sideways
         dy = math.cos(angle)*forward - math.sin(angle)*sideways
         for _ in range(2):
-            if not self.blocked(self.x+dx/2,self.y):
+            if not self.player_blocked(self.x+dx/2,self.y):
                 self.x += dx/2
-            if not self.blocked(self.x,self.y+dy/2):
+            if not self.player_blocked(self.x,self.y+dy/2):
                 self.y += dy/2
         self.update()
 
@@ -958,7 +991,7 @@ class Arena(Exhibit):
         angle = math.radians(self.heading)
         dx,dy = math.sin(angle),math.cos(angle)
         slope = math.tan(math.radians(self.pitch))
-        nearest = min(ray_box(self.x,self.y,dx,dy,box,(1.63,slope,0,height))
+        nearest = min(ray_box(self.x,self.y,dx,dy,box,(1.63+self.elevation,slope,0,height))
                       for box,height in zip(ARENA,HEIGHTS))
         target = None
         for bot in self.bots:
@@ -967,7 +1000,7 @@ class Arena(Exhibit):
             x,y = bot["x"],bot["y"]
             for part,low,high,half_x,half_y,damage in BODY_ZONES:
                 distance = ray_box(self.x,self.y,dx,dy,(x-half_x,y-half_y,x+half_x,y+half_y),
-                                   (1.63,slope,low,high))
+                                   (1.63+self.elevation,slope,low,high))
                 if distance < nearest:
                     nearest,target,zone,amount = distance,bot,part,damage
         if target is not None:
@@ -993,7 +1026,7 @@ class Arena(Exhibit):
                 if self.hp==0:
                     fall = min(1,(now-self.round_end)/.62)
                     a = math.radians(self.heading)
-                    eye = Point3d(self.x*self.scale,self.y*self.scale,(1.63-1.14*fall)*self.scale)
+                    eye = Point3d(self.x*self.scale,self.y*self.scale,(1.63+self.elevation-1.14*fall)*self.scale)
                     gaze = Vector3d(math.sin(a),math.cos(a),-.35*fall)
                     self.viewport.SetCameraLocations(eye+gaze*(2*self.scale),eye)
                 self.view.Redraw()
