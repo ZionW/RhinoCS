@@ -520,21 +520,41 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
             d.Draw2dRectangle(Rectangle(x,y,width,height),CAD_HATCH,1,fill)
         def label(value,x,y,color,size):
             d.Draw2dText(value,color,Point2d(x,y),False,size)
-        panel(17,16,150,48,CAD_PANEL)
-        label("JUNGLE / TOWN",27,21,CAD_LINE,13)
-        label("{:02d}".format(game.score[0]),27,41,TEAM[0],17)
-        label(game.clock(),65,41,CAD_HUD,17)
-        label("{:02d}".format(game.score[1]),131,41,TEAM[1],17)
+        size = min(310,(w-104)//2)
+        lime = Color.FromArgb(154,230,74)
+        gold = Color.FromArgb(255,207,73)
+        team_hp = [
+            (game.hp+sum(bot["hp"] for bot in game.bots if bot["team"]==0))/5,
+            sum(bot["hp"] for bot in game.bots if bot["team"]==1)/5,
+        ]
+        for team,px in enumerate((12,w-12-size)):
+            d.Draw2dRectangle(Rectangle(px+3,38,size,31),INK,0,INK)
+            d.Draw2dRectangle(Rectangle(px,35,size,31),TEAM[team],2,CAD_PANEL)
+            count = max(1,(size-8)//9)
+            for index in range(count):
+                pos = index if team==0 else count-1-index
+                xx = px+4+pos*9
+                fill = lime if (index+.5)*100/count <= team_hp[team] else Color.FromArgb(55,47,71)
+                d.Draw2dRectangle(Rectangle(xx,39,8,12),INK,0,fill)
+            meter = game.ammo/game.capacity if team==0 else sum(
+                bot["hp"]>0 for bot in game.bots if bot["team"]==1)/5
+            length = round((size-8)*meter)
+            if length:
+                xx = px+4 if team==0 else px+size-4-length
+                d.Draw2dRectangle(Rectangle(xx,55,length,6),INK,0,gold)
+            label("藍隊  /  彈量" if team==0 else "紅隊  /  存活",px,13,TEAM[team],14)
+        d.Draw2dText(game.clock(),gold,Point2d(w//2,26),True,22)
+        d.Draw2dText("{:02d} : {:02d}".format(*game.score),Color.White,Point2d(w//2,55),True,14)
         label("HP  {:03d}".format(game.hp),20,h-30,CAD_HUD,21)
         label("{:02d} / {:02d}".format(game.ammo,game.capacity),w-105,h-30,CAD_HUD,21)
         label(LOADOUT[game.weapon][0],w-125,h-51,CAD_LINE,15)
         if w >= 440:
             box_width = min(276,w-220)
-            panel((w-box_width)//2,48,box_width,25,CAD_PANEL)
-            label(game.message(),(w-box_width)//2+10,53,CAD_LINE,13)
+            panel((w-box_width)//2,84,box_width,25,CAD_PANEL)
+            label(game.message(),(w-box_width)//2+10,89,CAD_LINE,13)
         panel(20,h-48,124,12,CAD_PANEL)
         if game.hp:
-            panel(21,h-47,max(1,int(122*game.hp/100)),10,TEAM[0] if game.hp>30 else TEAM[1])
+            panel(21,h-47,max(1,int(122*game.hp/100)),10,lime if game.hp>30 else TEAM[1])
         if time.monotonic()-game.player_hit_at < .25:
             d.Draw2dRectangle(Rectangle(5,5,w-10,h-10),TEAM[1],5,Color.Transparent)
             label(game.player_hit_zone,20,h-69,TEAM[1],14)
@@ -581,11 +601,12 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
         if game.power: modes.append("強化武器")
         if game.shield_until > now: modes.append("無敵 {}s".format(math.ceil(game.shield_until-now)))
         if modes:
-            label(" / ".join(modes),20,73,CAD_HUD,16)
+            label(" / ".join(modes),20,78,CAD_HUD,16)
         if game.show_map and w > 420 and h > 250:
-            panel(w-136,16,119,137,CAD_PANEL)
+            map_y = h-196
+            panel(w-136,map_y,119,137,CAD_PANEL)
             def marker(a,b):
-                return Point(int(w-126+a*5.35),int(144-b*4.8))
+                return Point(int(w-126+a*5.35),int(map_y+128-b*4.8))
             for a,b,c,e in ARENA:
                 p,q = marker(a,e),marker(c,b)
                 panel(p.X,p.Y,max(1,q.X-p.X),max(1,q.Y-p.Y),CAD_HATCH)
@@ -658,9 +679,12 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
                 d.Draw2dText(game.shot_feedback,INK,Point2d(w//2+2,h//2+28),True,26)
                 d.Draw2dText(game.shot_feedback,CAD_HUD,Point2d(w//2,h//2+26),True,26)
 
-        if game.waiting or game.result or now < game.ready_at:
+        opening = active and game.ready_at <= now < game.ready_at+.65
+        if opening or game.waiting or game.result or now < game.ready_at:
             title = game.result or ("開始回合" if game.waiting else str(math.ceil(game.ready_at-now)))
             hint = "R  新回合" if game.result else ("ENTER  開始" if game.waiting else "準備")
+            if opening:
+                title,hint = "開戰",""
             accent = TEAM[1] if game.result == "紅隊獲勝" else TEAM[0] if game.result == "藍隊獲勝" else CAD_HUD
             bw = min(720,w-24)
             bh = min(168,h-20)
@@ -668,6 +692,8 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
             title_size = max(30,min(84,int(bw*.135),int(bh*.56)))
             d.Draw2dRectangle(Rectangle(bx+9,by+8,bw,bh),INK,0,INK)
             d.Draw2dRectangle(Rectangle(bx,by,bw,bh),accent,5,CAD_PANEL)
+            for px,py in ((bx,by),(bx+bw-12,by),(bx,by+bh-12),(bx+bw-12,by+bh-12)):
+                d.Draw2dRectangle(Rectangle(px,py,12,12),INK,0,accent)
             for stripe in range(3):
                 offset = stripe*9
                 d.Draw2dLine(Point(bx+14+offset,by+28),Point(bx+34+offset,by+9),accent,3)
