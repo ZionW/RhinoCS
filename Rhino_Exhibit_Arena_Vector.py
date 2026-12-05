@@ -337,6 +337,7 @@ BODY_ZONES = (("頭部",1.43,1.79,.145,.135,60),
               ("軀幹",.76,1.43,.24,.15,34),
               ("手臂",.94,1.34,.32,.15,24),
               ("腿部",.04,.76,.21,.12,18))
+LOADOUT = (("脈衝步槍",12,.24,1.0),("離子狙擊槍",5,.68,1.55))
 TEAM = [Color.FromArgb(78,232,245), Color.FromArgb(255,87,151)]
 CAD_SKY = Color.FromArgb(24,20,38)
 CAD_LINE = Color.FromArgb(197,211,220)
@@ -484,25 +485,19 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
                 impact = max(0,1-(time.monotonic()-bot["hit_at"])/.24)
                 pose = pose * Transform.Rotation(.19*impact,Vector3d.YAxis,Point3d.Origin)
             pose = pose * Transform.Rotation(bot.get("facing",0),Vector3d.ZAxis,Point3d.Origin)
-            d.PushModelTransform(pose)
-            try:
-                stride = bot.get("stride",0)
-                walking = death is None and time.monotonic()-bot.get("step_at",0)<.12
-                for index,(body,material,_,edges) in enumerate(game.models[bot["team"]]):
-                    swing = (1,-1,0,-.65,.65,0,0)[index]
-                    pivot = .8 if index < 2 else 1.32
-                    rotation = Transform.Rotation(
-                        math.sin(stride)*swing*.52 if walking else 0,Vector3d.XAxis,
-                        Point3d(0,0,pivot*game.scale))
-                    d.PushModelTransform(rotation)
-                    try:
-                        d.DrawBrepShaded(body,material)
-                        for edge in edges:
-                            d.DrawCurve(edge,TEAM[bot["team"]],1)
-                    finally:
-                        d.PopModelTransform()
-            finally:
-                d.PopModelTransform()
+            walking = death is None and time.monotonic()-bot.get("step_at",0)<.12
+            gait = math.sin(bot.get("stride",0))*.52 if walking else 0
+            for index,(body,material,_,edges) in enumerate(game.models[bot["team"]]):
+                swing = (1,-1,0,-.65,.65,0,0)[index]
+                pivot = Point3d(0,0,(.8 if index<2 else 1.32)*game.scale)
+                rotation = Transform.Rotation(gait*swing,Vector3d.XAxis,pivot)
+                d.PushModelTransform(pose * rotation)
+                try:
+                    d.DrawBrepShaded(body,material)
+                    for edge in edges:
+                        d.DrawCurve(edge,TEAM[bot["team"]],1)
+                finally:
+                    d.PopModelTransform()
 
     def DrawForeground(self,args):
         game = self.game
@@ -522,7 +517,8 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
         label(game.clock(),65,41,CAD_HUD,17)
         label("{:02d}".format(game.score[1]),131,41,TEAM[1],17)
         label("HP  {:03d}".format(game.hp),20,h-30,CAD_HUD,21)
-        label("{:02d} / 12".format(game.ammo),w-105,h-30,CAD_HUD,21)
+        label("{:02d} / {:02d}".format(game.ammo,game.capacity),w-105,h-30,CAD_HUD,21)
+        label(LOADOUT[game.weapon][0],w-125,h-51,CAD_LINE,15)
         if w >= 440:
             box_width = min(276,w-220)
             panel((w-box_width)//2,h-38,box_width,25,CAD_PANEL)
@@ -593,7 +589,20 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
             bx,by = w//2,h-8+int(24*fired)
             unit = max(4,min(11,h//72,w//50))
             accent = TEAM[1] if game.power else TEAM[0]
+            reload_motion = 0
+            if game.reload_until > now:
+                progress = 1-(game.reload_until-now)/1.15
+                reload_motion = math.sin(math.pi*max(0,progress))
+                by += int(58*reload_motion)
+                bx += int(50*reload_motion)
+                panel(x-77,h-83,154,17,CAD_PANEL)
+                panel(x-75,h-81,max(1,int(150*progress)),13,accent)
+                label("更換彈匣",x-35,h-106,CAD_HUD,17)
+            muzzle = -20 if game.weapon else -17
             if not game.scoped:
+                if game.weapon:
+                    panel(bx-2*unit,by-20*unit,4*unit,7*unit,CAD_SKY)
+                    panel(bx-3*unit,by-13*unit,6*unit,3*unit,CAD_PANEL)
                 for px,py,pw,ph,fill in (
                     (-8,-5,16,7,INK),(-6,-8,12,6,CAD_PANEL),
                     (-4,-12,8,8,CAD_SKY),(-3,-15,6,5,CAD_PANEL),
@@ -601,6 +610,13 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
                     (-3,-10,6,1,CAD_LINE),(-2,-6,4,1,accent)):
                     d.Draw2dRectangle(Rectangle(bx+px*unit,by+py*unit,pw*unit,ph*unit),
                                       INK,0,fill)
+                # Offset plates create a visible top face and a shaded side face.
+                for level in range(4):
+                    d.Draw2dLine(Point(bx-4*unit+level*2,by-12*unit-level*2),
+                                 Point(bx+4*unit+level*2,by-12*unit-level*2),CAD_LINE,2)
+                d.Draw2dLine(Point(bx+5*unit,by-8*unit),Point(bx+3*unit,by-15*unit),accent,3)
+                if reload_motion:
+                    panel(bx-6*unit,by-3*unit+int(28*reload_motion),3*unit,6*unit,CAD_SKY)
             else:
                 span = min(w,h)//3
                 d.Draw2dRectangle(Rectangle(x-span,y-span,span*2,span*2),accent,2,Color.Transparent)
@@ -608,11 +624,16 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
                     d.Draw2dLine(Point(x+offset,y-4),Point(x+offset,y+4),accent,1)
                     d.Draw2dLine(Point(x-4,y+offset),Point(x+4,y+offset),accent,1)
                 label("SCOPE",x-span+8,y-span+8,accent,16)
-            if fired > .5:
-                origin = Point(x,y) if game.scoped else Point(bx,by-17*unit)
-                d.Draw2dLine(origin,Point(w//2,h//2),CAD_HUD,2)
-                for dx,dy in ((-18,-13),(17,-15),(0,-24),(-20,4),(20,3)):
-                    d.Draw2dLine(origin,Point(origin.X+dx,origin.Y+dy),CAD_HUD,3)
+            if fired > 0:
+                origin = Point(x,y+12) if game.scoped else Point(bx,by+muzzle*unit)
+                glow = TEAM[1] if game.weapon else TEAM[0]
+                d.Draw2dLine(origin,Point(x,y),Color.FromArgb(int(135*fired),glow),8)
+                d.Draw2dLine(origin,Point(x,y),Color.FromArgb(int(255*fired),Color.White),2)
+                for index in range(10):
+                    angle = index*math.tau/10
+                    radius = 10+32*(1-fired)
+                    end = Point(origin.X+int(math.cos(angle)*radius),origin.Y+int(math.sin(angle)*radius))
+                    d.Draw2dLine(origin,end,Color.FromArgb(int(255*fired),glow if index%2 else CAD_HUD),2)
             if game.shot_feedback and now-game.shot_at < .55:
                 d.Draw2dText(game.shot_feedback,INK,Point2d(w//2+2,h//2+28),True,26)
                 d.Draw2dText(game.shot_feedback,CAD_HUD,Point2d(w//2,h//2+26),True,26)
@@ -695,7 +716,7 @@ class Arena(Exhibit):
         keys = {13:ef.Keys.W,1:ef.Keys.S,0:ef.Keys.A,2:ef.Keys.D,12:ef.Keys.Q,
                 123:ef.Keys.Left,124:ef.Keys.Right,49:ef.Keys.Space,14:ef.Keys.E,
                 15:ef.Keys.R,46:ef.Keys.M,36:ef.Keys.Enter,53:ef.Keys.Escape,
-                122:ef.Keys.F1,120:ef.Keys.F2,99:ef.Keys.F3,96:ef.Keys.F5}
+                18:ef.Keys.D1,19:ef.Keys.D2,122:ef.Keys.F1,120:ef.Keys.F2,99:ef.Keys.F3,96:ef.Keys.F5}
         key = keys.get(int(event.KeyCode))
         if key is None:
             return event
@@ -773,6 +794,8 @@ class Arena(Exhibit):
         self.controls[ef.Keys.Enter] = self.begin
         self.controls[ef.Keys.Space] = self.tag
         self.controls[ef.Keys.E] = self.reload
+        self.controls[ef.Keys.D1] = lambda:self.switch_weapon(0)
+        self.controls[ef.Keys.D2] = lambda:self.switch_weapon(1)
         self.controls[ef.Keys.F1] = lambda:self.toggle_cheat("xray")
         self.controls[ef.Keys.F2] = lambda:self.toggle_cheat("power")
         self.controls[ef.Keys.F3] = self.activate_shield
@@ -795,6 +818,8 @@ class Arena(Exhibit):
         layout.AddRow(self.button("F1 透視",lambda:self.toggle_cheat("xray")),
                       self.button("F2 強化",lambda:self.toggle_cheat("power")),
                       self.button("F3 無敵",self.activate_shield))
+        layout.AddRow(self.button("1 脈衝步槍",lambda:self.switch_weapon(0)),
+                      self.button("2 離子狙擊槍",lambda:self.switch_weapon(1)))
         self.form.Content = layout
         self.room = [surface(box,0,HEIGHTS[i],
                              (56,61,77) if i<8 else (49,60,42),self.scale,.55)
@@ -835,7 +860,9 @@ class Arena(Exhibit):
         self.viewport.Camera35mmLensLength = 27
         self.player_hit_at = -1e6
         self.player_hit_zone = ""
-        self.hp,self.ammo = 100,12
+        self.weapon = 0
+        self.magazines = [item[1] for item in LOADOUT]
+        self.hp,self.ammo = 100,self.capacity
         self.elapsed,self.animating = None,False
         self.started = time.monotonic()
         self.ready_at = self.started + 3
@@ -886,10 +913,26 @@ class Arena(Exhibit):
                 self.y += dy/2
         self.update()
 
+    @property
+    def capacity(self):
+        return LOADOUT[self.weapon][1]
+
+    def switch_weapon(self,weapon):
+        if weapon == self.weapon:
+            return
+        self.magazines[self.weapon] = self.ammo
+        self.weapon = weapon
+        self.ammo = self.magazines[weapon]
+        self.reload_until = 0
+        self.scoped = False
+        self.viewport.Camera35mmLensLength = 27
+        self.shot_at = -1e6
+        self.view.Redraw()
+
     def reload(self):
         now = time.monotonic()
-        if not self.waiting and not self.result and self.ammo < 12 and not self.reload_until:
-            self.reload_until = now+.8
+        if not self.waiting and not self.result and self.ammo < self.capacity and not self.reload_until:
+            self.reload_until = now+1.15
             self.update()
 
     def cover(self,x,y,dx,dy):
@@ -905,10 +948,10 @@ class Arena(Exhibit):
     def tag(self):
         now = time.monotonic()
         if self.reload_until and now >= self.reload_until:
-            self.ammo,self.reload_until = 12,0
+            self.ammo,self.reload_until = self.capacity,0
         if self.waiting or self.result or self.reload_until or not self.ammo or now < max(self.ready_at,self.next_shot):
             return
-        self.next_shot = now+.24
+        self.next_shot = now+LOADOUT[self.weapon][2]
         self.ammo -= 1
         self.shot_at = now
         self.shot_feedback = ""
@@ -928,7 +971,7 @@ class Arena(Exhibit):
                 if distance < nearest:
                     nearest,target,zone,amount = distance,bot,part,damage
         if target is not None:
-            amount = min(target["hp"],100 if self.power else amount)
+            amount = min(target["hp"],100 if self.power else round(amount*LOADOUT[self.weapon][3]))
             self.damage_bot(target,amount,now)
             self.flash_until = now+.18
             self.shot_feedback = "{} −{}{}".format(zone,amount,"  擊倒" if target["hp"]==0 else "")
@@ -956,7 +999,7 @@ class Arena(Exhibit):
                 self.view.Redraw()
             return
         if self.reload_until and now >= self.reload_until:
-            self.ammo,self.reload_until = 12,0
+            self.ammo,self.reload_until = self.capacity,0
         if now >= self.ready_at:
             self.travel(dt)
             for bot in self.bots:
