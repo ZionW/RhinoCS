@@ -330,10 +330,17 @@ class Exhibit:
                 scriptcontext.sticky.pop(SESSION_KEY)
 
 ARENA = [(-.2,0,0,24),(18,0,18.2,24),(0,-.2,18,0),(0,24,18,24.2),
-         (6.0,11.7,12,13.1),(3,16,6,19),(12,17,15,21),(8,19,10,22),
+         (6.0,11.7,12,13.1),(3,16.98,6,19),(12,17,15,21),(8,19,10,22),
          (3,5,4,6),(13,6,14,7),(6,8,7,9),(10,4,11,5),(14,10,15,11),
          (8.3,4.9,9.7,5.65),(6.35,15.15,7.4,15.8)]
 HEIGHTS = (3.2,3.2,3.2,3.2,2.8,4.8,5.5,4.2,2.9,3.4,3.2,3.1,3.5,.55,.55)
+# Terraced hill and a staircase leading to the town's second-floor plaza.
+STAIRS = [(3.55,13.5+i*.29,5.35,13.5+(i+1)*.29) for i in range(12)]
+HILL = [(12-.42*i,8-.35*i,13+.42*i,9+.35*i) for i in range(4)]
+ARENA += STAIRS + HILL + [(3.0,16.98,7.7,19.6),(6.5,17.45,7.45,18.35)]
+HEIGHTS += tuple(.20*(i+1) for i in range(12)) + (1.0,.75,.50,.25,2.4,3.35)
+# The plaza replaces the tall solid building beneath this footprint.
+HEIGHTS = HEIGHTS[:5]+(2.4,)+HEIGHTS[6:]
 BODY_ZONES = (("頭部",1.43,1.79,.145,.135,60),
               ("軀幹",.76,1.43,.24,.15,34),
               ("手臂",.94,1.34,.32,.15,24),
@@ -469,6 +476,7 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
         for body,material,lines,edges in game.canopies:
             args.Display.DrawBrepShaded(body,material)
             args.Display.DrawLines(lines,Color.FromArgb(77,137,97),1)
+        args.Display.DrawLines(game.plaza_edges,TEAM[0],2)
         for braces in game.crate_lines:
             args.Display.DrawLines(braces,CAD_LINE,1)
         for bot in game.bots:
@@ -532,9 +540,15 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
             label(game.player_hit_zone,20,h-69,TEAM[1],14)
         x,y = w//2,h//2
         ink = CAD_HUD if time.monotonic() < game.flash_until else Color.White
-        for a,b in [((x-18,y),(x-6,y)),((x+6,y),(x+18,y)),
-                    ((x,y-18),(x,y-6)),((x,y+6),(x,y+18))]:
-            d.Draw2dLine(Point(*a),Point(*b),ink,1)
+        gap = 6+max(0,int(13*(1-(time.monotonic()-game.shot_at)/.22)))
+        if game.scoped:
+            gap = 3
+        for dx,dy in ((1,0),(-1,0),(0,1),(0,-1)):
+            start = Point(x+dx*gap,y+dy*gap)
+            end = Point(x+dx*(gap+10),y+dy*(gap+10))
+            d.Draw2dLine(start,end,INK,4)
+            d.Draw2dLine(start,end,ink,2)
+        d.Draw2dRectangle(Rectangle(x-1,y-1,3,3),INK,1,ink)
         if time.monotonic() < game.flash_until:
             for sx in (-1,1):
                 for sy in (-1,1):
@@ -611,6 +625,11 @@ class ArenaOverlay(Rhino.Display.DisplayConduit):
                     (-3,-10,6,1,CAD_LINE),(-2,-6,4,1,accent)):
                     d.Draw2dRectangle(Rectangle(bx+px*unit,by+py*unit,pw*unit,ph*unit),
                                       INK,0,fill)
+                for rib in range(3):
+                    d.Draw2dLine(Point(bx-3*unit,by-(7+rib)*unit),
+                                 Point(bx+3*unit,by-(7+rib)*unit),INK,2)
+                d.Draw2dRectangle(Rectangle(bx-unit,by-12*unit,2*unit,unit),
+                                  INK,1,accent)
                 # Offset plates create a visible top face and a shaded side face.
                 for level in range(4):
                     d.Draw2dLine(Point(bx-4*unit+level*2,by-12*unit-level*2),
@@ -797,7 +816,8 @@ class Arena(Exhibit):
         return True
 
     def player_blocked(self,x,y):
-        return any(self.elevation+1e-6 < height and contains(box,x,y,.18)
+        clearance = self.elevation+(.26 if self.grounded else 1e-6)
+        return any(clearance < height and contains(box,x,y,.18)
                    for box,height in zip(ARENA,HEIGHTS))
 
     def travel(self,dt):
@@ -853,11 +873,16 @@ class Arena(Exhibit):
                       self.button("2 離子狙擊槍",lambda:self.switch_weapon(1)))
         self.form.Content = layout
         self.room = [surface(box,0,HEIGHTS[i],
-                             (56,61,77) if i<8 else (49,60,42),self.scale,.55)
+                             (56,61,77) if i<8 or i>=27 or 15<=i<27 else (49,60,42),self.scale,.55)
                      for i,box in enumerate(ARENA)]
         self.room.append(surface((0,0,18,24),-.15,0,(40,53,49),self.scale,1.05))
         section_surfaces(self)
-        self.crate_lines = []
+        self.crate_lines = [crate_braces(ARENA[i],self.scale) for i in (6,7)]
+        self.plaza_edges = Array[Line]([
+            Line(Point3d(x*self.scale,17.14*self.scale,2.41*self.scale),
+                 Point3d(x*self.scale,19.45*self.scale,2.41*self.scale))
+            for x in (3.17,5.62,7.54)])
+
         self.canopies = [surface((x-1,y-1,x1+1,y1+1),height-1,height+.45,
                                   (40,94,62),self.scale,.7)
                          for (x,y,x1,y1),height in zip(ARENA[8:13],HEIGHTS[8:13])]
@@ -903,7 +928,7 @@ class Arena(Exhibit):
         self.shot_at = -1e6
         self.shot_feedback = ""
         self.result = ""
-        self.bots = [{"x":x,"y":y,"hp":100,"team":team,"lane":.65 if x<9 else 17.35,
+        self.bots = [{"x":x,"y":y,"hp":100,"team":team,"style":i%3,"lane":.65 if x<9 else 17.35,
                       "next":self.ready_at+1+i*.21}
                      for team,y,columns in [(0,2.1,(1.4,4.3,13.7,16.6)),
                                             (1,22,(1.2,4.1,9,13.9,16.8))]
@@ -942,9 +967,18 @@ class Arena(Exhibit):
         for _ in range(2):
             if not self.player_blocked(self.x+dx/2,self.y):
                 self.x += dx/2
+                self.step_up()
             if not self.player_blocked(self.x,self.y+dy/2):
                 self.y += dy/2
+                self.step_up()
         self.update()
+
+    def step_up(self):
+        if self.grounded:
+            self.elevation = max((height for box,height in zip(ARENA,HEIGHTS)
+                                  if contains(box,self.x,self.y,.18)
+                                  and self.elevation <= height <= self.elevation+.26),
+                                 default=self.elevation)
 
     @property
     def capacity(self):
@@ -1071,14 +1105,25 @@ class Arena(Exhibit):
                             self.player_hit_zone = "{} −{}".format(part,damage)
                     elif target["hp"]>0:
                         self.damage_bot(target,24,now)
+                style = bot["style"]
+                if style == 1:
+                    side = 1 if math.sin(now*2.5+bot["lane"])>0 else -1
+                    self.walk_bot(bot,x+(ty-y)*side,y-(tx-x)*side,.072,now)
+                elif style == 2:
+                    self.walk_bot(bot,tx,ty,.084 if distance>3.5 else 0,now)
                 return
         tx = bot["lane"]
         ty = 22.5 if team==0 else 2.4
         if abs(x-tx) > .14:
             ty = y
+        speed = (.048,.065,.085)[bot["style"]]
+        self.walk_bot(bot,tx,ty,speed,now)
+
+    def walk_bot(self,bot,tx,ty,speed,now):
+        x,y = bot["x"],bot["y"]
         distance = math.hypot(tx-x,ty-y)
         if distance > .08:
-            nx,ny = x+(tx-x)*.055/distance,y+(ty-y)*.055/distance
+            nx,ny = x+(tx-x)*speed/distance,y+(ty-y)*speed/distance
             if not self.blocked(nx,y):
                 bot["x"]=nx
             if not self.blocked(bot["x"],ny):
